@@ -1,0 +1,14 @@
+{
+  "name": "ethos",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/local.mjs",
+    "mcp": "node server/mcp.mjs",
+    "build": "node scripts/build-lab.mjs",
+    "preview": "node scripts/serve-lab.mjs",
+    "test": "node --test"
+  }
+}

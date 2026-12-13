@@ -1,0 +1,350 @@
+import { publicationValue, titleOnlyValue, recentWork } from './checks.mjs';
+import { editable, initialNode, latest, neighbors, nodeById, taskContext } from './model.mjs';
+import { createGraph } from './graph.mjs';
+
+const $ = id => document.getElementById(id);
+function element(tag, value, className) {
+  const item = document.createElement(tag);
+  if (value) item.textContent = value;
+  if (className) item.className = className;
+  return item;
+}
+function button(label, onClick, className) {
+  const item = element('button', label, className);
+  item.type = 'button';
+  item.addEventListener('click', onClick);
+  return item;
+}
+function sourceView(source) {
+  const block = element('div', '', 'source-view');
+  if (!source) {
+    block.append(element('p', '연결된 원문이 없습니다.', 'quiet'));
+    return block;
+  }
+  if (source.href) {
+    const link = element('a', source.title);
+    link.href = source.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    block.append(link);
+  } else block.append(element('strong', source.title));
+  if (source.quote) block.append(element('blockquote', source.quote));
+  return block;
+}
+
+export function startStudio({ state: initial, change, demo = false, lab }) {
+  let state = initial;
+  const params = new URLSearchParams(location.search);
+  const requested = () => new URLSearchParams(location.hash.slice(1)).get('node');
+  let active = nodeById(state, requested())?.id ?? initialNode;
+  let taskId = nodeById(state, active).taskIds[0] ?? recentWork;
+  let typed, timer, writing, composing, busy;
+
+  $('app').innerHTML = `
+    <header class="site-header"><div class="site-inner">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Ethos</a>
+      <div class="site-side"><span class="site-mode"></span><a class="header-link" id="lab-link" hidden>공개 실험실 <span aria-hidden="true">↗</span></a><a class="header-link" id="return-link" hidden>작업대 메모로 돌아가기 <span aria-hidden="true">↗</span></a></div>
+    </div></header>
+    <main class="page">
+      <div class="page-intro"><div><h1>${demo ? '공개 실험실' : '가치 지도'}</h1><p>${demo ? '예시 문장을 직접 고쳐 작업에 전달되는 맥락을 확인하세요.' : '지키고 싶은 문장에서, 그 문장과 이어진 결정과 작업으로.'}</p></div></div>
+      <div class="workspace">
+        <section class="map" aria-label="가치 지도 캔버스">
+          <div class="map-top"><div class="map-name"><span class="map-dot" aria-hidden="true"></span>youngwon.me</div><button id="connect" type="button" class="outline"><span aria-hidden="true">＋</span> 문장 연결</button></div>
+          <div id="stage" class="stage" aria-label="문장 지도"><canvas aria-hidden="true"></canvas><div class="world"></div></div>
+          <div class="map-foot">
+            <div class="map-hint">문장을 눌러 편집하고, 배경이나 문장 이름을 끌어보세요.</div>
+            <div class="zoom" aria-label="지도 보기 설정"><button id="minus" type="button" aria-label="축소">−</button><output id="zoom-level" aria-label="지도 배율"></output><button id="plus" type="button" aria-label="확대">+</button><button id="fit" type="button" class="fit">전체 보기</button></div>
+          </div>
+        </section>
+        <aside class="detail" aria-labelledby="selected-label">
+          <div class="detail-head"><h2 id="selected-label"></h2><span id="draft-status" class="version"></span></div>
+          <div id="version-actions" class="version-actions"><button id="confirm" type="button" class="primary">문장 확정</button><button id="discard" type="button" class="ghost">편집 취소</button></div>
+          <p id="status" class="status" role="status"></p>
+          <section class="connections" aria-labelledby="relations-heading"><h3 id="relations-heading">연결된 문장</h3><ul id="relations"></ul></section>
+          <div id="source"></div>
+          <div id="history"></div>
+        </aside>
+      </div>
+      <section class="context" aria-labelledby="context-title">
+        <div class="context-header"><h2 id="context-title">작업에 전달되는 맥락</h2><label for="task-picker" class="sr-only">작업 선택</label><select id="task-picker"></select></div>
+        <div id="output" class="context-columns"></div>
+      </section>
+    </main>`;
+
+  document.querySelector('.site-mode').textContent = demo ? '예시 편집 · 이 탭에 임시 저장' : '로컬 작업실';
+  if (lab) {
+    const link = $('lab-link');
+    link.href = lab;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.hidden = false;
+  }
+  try {
+    const back = new URL(params.get('returnTo'));
+    if (!demo && back.origin === 'https://devhub.youngwon.me' && !back.username && !back.password) {
+      $('return-link').href = back.href;
+      $('return-link').hidden = false;
+    }
+  } catch { /* A return link is optional. */ }
+
+  const picker = $('task-picker');
+  for (const task of state.tasks) picker.add(new Option(task.title, task.id));
+  picker.addEventListener('change', () => { taskId = picker.value; renderContext(); });
+
+  const selected = () => nodeById(state, active);
+  const textOf = node => typed?.id === node.id ? typed.text : editable(node).text;
+  function controls() {
+    const node = selected();
+    const version = latest(node);
+    const isDraft = Boolean(node.draft || textOf(node).trim() !== version?.text);
+    $('draft-status').textContent = isDraft ? '미확정' : `v${version.version} 확정`;
+    $('draft-status').classList.toggle('draft', isDraft);
+    $('version-actions').hidden = !isDraft;
+    $('confirm').disabled = Boolean(busy || composing || !textOf(node).trim());
+    $('discard').disabled = Boolean(busy || composing);
+    $('connect').disabled = Boolean(busy || composing || !version);
+    const words = document.querySelector('textarea.words');
+    if (words) words.readOnly = Boolean(busy);
+    const sample = document.querySelector('.example-action');
+    if (sample) sample.hidden = node.id === publicationValue && isDraft;
+  }
+  function status(message = '', error = false) {
+    $('status').textContent = message;
+    $('status').classList.toggle('error', error);
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (!composing) timer = setTimeout(() => flush().catch(error => status(error.message, true)), 320);
+  }
+  function input(id, text) {
+    typed = { id, text };
+    controls();
+    if (!busy) schedule();
+  }
+  async function flush() {
+    clearTimeout(timer);
+    if (composing) return;
+    if (writing) {
+      await writing;
+      return flush();
+    }
+    const edit = typed;
+    if (!edit) return;
+    if (edit.text.trim() === editable(nodeById(state, edit.id)).text) {
+      typed = null;
+      return;
+    }
+    writing = change(state.revision, { type: 'draft', ...edit }).then(result => {
+      state = result.state;
+      if (typed === edit) typed = null;
+      controls();
+      renderContext();
+      if (!busy) status('편집본을 저장했습니다.');
+    });
+    try { await writing; }
+    finally { writing = null; }
+  }
+
+  const graph = createGraph($('stage'), {
+    select,
+    move: (id, x, y) => perform(async () => {
+      state = (await change(state.revision, { type: 'position', id, x, y })).state;
+      graph.render(state, active, textOf);
+    }, () => graph.render(state, active, textOf)),
+    edit: input,
+    compositionStart: () => { composing = true; clearTimeout(timer); controls(); },
+    compositionEnd: (id, text) => { composing = false; input(id, text); },
+    confirm: () => { if (!$('confirm').disabled && !$('version-actions').hidden) mutate({ type: 'confirm' }); },
+  });
+
+  async function perform(operation, onError) {
+    if (composing || busy) return;
+    busy = true;
+    controls();
+    status();
+    try {
+      await flush();
+      await operation();
+    } catch (error) {
+      status(error.message, true);
+      onError?.();
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+  function select(id, { focus = false, edit = false } = {}) {
+    if (id === active && !focus && !edit) return;
+    return perform(() => {
+      active = id;
+      if (!selected().taskIds.includes(taskId)) taskId = selected().taskIds[0] ?? taskId;
+      render(focus ? 'focus' : 'select', edit);
+      if (focus) $('stage').scrollIntoView({ block: 'nearest' });
+    });
+  }
+  function mutate(action, message) {
+    const id = active;
+    return perform(async () => {
+      const result = await change(state.revision, { id, ...action });
+      state = result.state;
+      active = result.selected;
+      render(action.type === 'connect' ? 'focus' : 'select', action.type === 'connect');
+      if (action.type === 'confirm') status(`v${latest(selected()).version} 확정본을 저장했습니다.`);
+      else if (message) status(message);
+    });
+  }
+  $('confirm').addEventListener('click', () => mutate({ type: 'confirm' }));
+  $('discard').addEventListener('click', () => mutate({ type: 'discard' }, '편집을 취소했습니다.'));
+  $('connect').addEventListener('click', () => mutate({ type: 'connect', newId: `sentence-${crypto.randomUUID()}` }));
+  $('minus').addEventListener('click', () => graph.zoom(1 / 1.24));
+  $('plus').addEventListener('click', () => graph.zoom(1.24));
+  $('fit').addEventListener('click', graph.fit);
+
+  window.addEventListener('hashchange', () => {
+    const id = requested();
+    if (nodeById(state, id)) select(id, { focus: true });
+  });
+  window.addEventListener('beforeunload', event => {
+    if (typed || writing) { event.preventDefault(); event.returnValue = ''; }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && typed) flush().catch(() => {});
+  });
+
+  function relations() {
+    const list = $('relations');
+    list.replaceChildren();
+    for (const { node, relation } of neighbors(state, active)) {
+      const link = button('', () => select(node.id, { focus: true }), 'relation');
+      link.append(element('span', node.label), element('span', '↗', 'arrow'));
+      link.title = `${relation} · ${textOf(node) || node.label}`;
+      const item = element('li');
+      item.append(link);
+      list.append(item);
+    }
+  }
+  function source() {
+    const current = editable(selected()).source;
+    const block = $('source');
+    const head = element('h3', '원문');
+    const details = element('details', '', 'source-edit');
+    const form = element('form');
+    for (const [name, label, max] of [['title', '원문 제목', 100], ['href', '주소 (선택)', 2000], ['quote', '인용 구절 (선택)', 500]]) {
+      const field = element('label', label);
+      const input = element(name === 'quote' ? 'textarea' : 'input');
+      if (name === 'href') input.type = 'url';
+      input.name = name;
+      input.maxLength = max;
+      input.required = name === 'title';
+      input.value = current?.[name] ?? '';
+      field.append(input);
+      form.append(field);
+    }
+    const submit = element('button', '편집본에 연결', 'outline');
+    submit.type = 'submit';
+    form.append(submit);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      mutate({ type: 'draft', text: textOf(selected()), source: Object.fromEntries(new FormData(form)) }, '원문을 편집본에 연결했습니다.');
+    });
+    details.append(element('summary', current ? '원문 수정' : '원문 연결'), form);
+    block.replaceChildren(head, sourceView(current), details);
+  }
+  function historyList() {
+    const list = $('history');
+    list.replaceChildren();
+    if (!selected().versions.length) return;
+    const details = element('details');
+    details.append(element('summary', `확정 이력 (${selected().versions.length})`));
+    for (const version of [...selected().versions].reverse()) {
+      const entry = element('details', '', 'history-entry');
+      const date = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' }).format(new Date(version.confirmedAt));
+      entry.append(element('summary', `v${version.version} · ${date}`), element('p', version.text), sourceView(version.source));
+      for (const link of version.links) entry.append(element('p', `${link.title} v${link.version} · ${link.text}`, 'quiet'));
+      for (const task of version.tasks) {
+        for (const criterion of task.criteria) entry.append(element('p', `${criterion.target} · ${criterion.criterion}`, 'quiet'));
+      }
+      details.append(entry);
+    }
+    list.append(details);
+  }
+
+  function renderContext() {
+    picker.value = taskId;
+    const data = taskContext(state, taskId);
+    const value = element('div', '', 'reading');
+    const right = element('div', '', 'coverage');
+    const readingHead = element('div', '', 'reading-head');
+    readingHead.append(element('h3', demo ? '작업이 읽는 확정본 예시' : 'MCP가 읽는 확정본'));
+    const primary = data.primaryValue;
+    if (primary) readingHead.append(element('span', `v${primary.version}`, 'version'));
+    value.append(readingHead);
+    if (primary) value.append(button(primary.text, () => select(primary.id, { focus: true }), 'quoted'));
+    const pending = data.statements.find(statement => statement.id === active && selected().draft);
+    if (pending) value.append(element('p', '미확정 편집이 있습니다. 확정하면 작업 맥락에 반영됩니다.', 'quiet'));
+    const related = data.statements.filter(statement => statement.id !== primary?.id);
+    if (related.length) {
+      const list = element('details');
+      list.append(element('summary', `함께 읽는 문장 (${related.length})`));
+      for (const item of related) list.append(button(`${item.title} · v${item.version}`, () => select(item.id, { focus: true }), 'related-statement'));
+      value.append(list);
+    }
+    if (primary?.id === publicationValue && primary.version === 1 && !nodeById(state, publicationValue).draft) {
+      const sample = button('제목만 보여주는 예시 넣기', () => {
+        perform(async () => {
+          if (nodeById(state, publicationValue).draft) return;
+          const result = await change(state.revision, { type: 'draft', id: publicationValue, text: titleOnlyValue });
+          state = result.state;
+          active = result.selected;
+          render('focus', true);
+          $('stage').scrollIntoView({ block: 'nearest' });
+          status('예시를 편집본에 넣었습니다.');
+        });
+      }, 'example-action');
+      value.append(sample);
+    }
+
+    right.append(element('h3', '확인 기준과 검증 범위'));
+    if (data.criteriaStatus === 'manual') {
+      right.append(element('p', '이 문장에 연결된 자동 확인 기준이 없습니다. 연결된 결정과 원문을 읽고 직접 확인하세요.', 'quiet'));
+    } else {
+      const heading = element('p', data.recheck.length ? `${data.recheck.length}개 기준을 다시 확인해야 합니다.` : `예시 검증 v${data.verification.version}에서 ${data.verification.checks.length}개 기준을 확인했습니다.`, data.recheck.length ? 'attention' : 'verified');
+      right.append(heading);
+      if (data.recheck.length) {
+        const list = element('ul', '', 'rechecks');
+        for (const item of data.recheck) list.append(element('li', `${item.target} · ${item.criterion}`));
+        right.append(list);
+      }
+      const details = element('details');
+      details.append(element('summary', '예시 데이터와 검사 결과'));
+      const checks = element('ul', '', 'check-results');
+      for (const item of data.example.checks) {
+        const label = `${item.examplePassed ? '통과' : '실패'} · ${item.title}`;
+        const entry = element('li', '', item.examplePassed ? '' : 'attention');
+        entry.append(element('strong', label), element('p', item.criterion));
+        if (!item.previouslyCovered) entry.append(element('small', `v${data.verification.version} 검증 범위에 없던 기준`));
+        checks.append(entry);
+      }
+      details.append(checks, element('p', '입력 기록 (생성일 최신순, 게시일 기준으로 노출)', 'quiet'));
+      const records = element('ul', '', 'example-records');
+      for (const record of data.example.records) {
+        records.append(element('li', `${record.title} · 생성 ${record.createdAt} · ${record.publishedAt ? `게시 ${record.publishedAt}` : '비공개'}`));
+      }
+      details.append(records, element('p', '예시 공개 목록 응답', 'quiet'), element('pre', JSON.stringify(data.example.response, null, 2)),
+        element('p', '예시 공개 홈 마크업', 'quiet'), element('pre', data.example.screen));
+      right.append(details);
+    }
+    $('output').replaceChildren(value, right);
+  }
+  function render(placement, edit = false) {
+    $('selected-label').textContent = selected().label;
+    history.replaceState(null, '', `#node=${encodeURIComponent(active)}`);
+    graph.render(state, active, textOf, placement, edit);
+    controls();
+    relations();
+    source();
+    historyList();
+    renderContext();
+  }
+  render(requested() && active !== initialNode ? 'focus' : 'initial');
+}
