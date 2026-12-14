@@ -32,9 +32,119 @@ function sourceView(source) {
   return block;
 }
 
+function memoReturn(params, demo) {
+  if (demo || !params.has('returnTo')) return null;
+  try {
+    const url = new URL(params.get('returnTo'));
+    if (url.origin === 'https://devhub.youngwon.me' && !url.username && !url.password) return url;
+  } catch { /* An invalid return link is ignored. */ }
+  return null;
+}
+
+function createSearch(toggle, panel, getNodes, getText, chooseNode) {
+  const query = panel.querySelector('input');
+  const list = panel.querySelector('ul');
+  const empty = panel.querySelector('p');
+  const normalize = value => value.normalize('NFKC').toLowerCase();
+  let matches = [], current = -1, composing = false;
+
+  function pointTo(index) {
+    if (current >= 0) list.children[current].setAttribute('aria-selected', 'false');
+    current = index;
+    const option = list.children[index];
+    option.setAttribute('aria-selected', 'true');
+    query.setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({ block: 'nearest' });
+  }
+
+  function results() {
+    const text = normalize(query.value).trim();
+    const terms = text.split(/\s+/);
+    matches = text ? getNodes().filter(node => {
+      const searchable = normalize(`${node.label} ${getText(node)}`);
+      return terms.every(term => searchable.includes(term));
+    }) : [];
+    current = -1;
+    query.removeAttribute('aria-activedescendant');
+    list.hidden = !matches.length;
+    query.setAttribute('aria-expanded', String(!list.hidden));
+    empty.textContent = text && !matches.length ? '검색 결과가 없습니다.' : '';
+    list.replaceChildren(...matches.map((node, index) => {
+      const option = element('li');
+      option.id = `search-option-${index}`;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', 'false');
+      option.append(element('strong', node.label), element('span', getText(node)));
+      option.addEventListener('click', () => choose(node.id));
+      return option;
+    }));
+    list.scrollTop = 0;
+  }
+
+  function close(restoreFocus = false) {
+    if (panel.hidden) return false;
+    panel.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    query.setAttribute('aria-expanded', 'false');
+    query.removeAttribute('aria-activedescendant');
+    composing = false;
+    if (restoreFocus) toggle.focus({ preventScroll: true });
+    return true;
+  }
+
+  function choose(id) {
+    if (composing) return;
+    close(true);
+    chooseNode(id);
+  }
+
+  toggle.addEventListener('click', () => {
+    if (close(true)) return;
+    panel.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    results();
+    query.focus({ preventScroll: true });
+    query.select();
+  });
+  query.addEventListener('input', event => {
+    if (!composing && !event.isComposing) results();
+  });
+  query.addEventListener('compositionstart', () => { composing = true; });
+  query.addEventListener('compositionend', () => { composing = false; results(); });
+  query.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229 || composing || !matches.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const last = matches.length - 1;
+      pointTo(event.key === 'ArrowDown' ? (current === last ? 0 : current + 1) : (current <= 0 ? last : current - 1));
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      choose(matches[Math.max(0, current)].id);
+    }
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!panel.contains(event.target) && !toggle.contains(event.target)) close();
+  });
+  return { close, isComposing: () => composing };
+}
+
 export function startStudio({ state: initial, change, demo = false, lab }) {
   let state = initial;
   const params = new URLSearchParams(location.search);
+  const mapUrl = new URL(location.href);
+  mapUrl.search = '';
+  mapUrl.hash = '';
+  if (params.get('view') === 'home') {
+    const home = element('main', '', 'map map-home');
+    const open = element('a', demo ? '공개 실험실 지도 열기' : '작업실 지도 열기', 'outline');
+    open.href = mapUrl.href;
+    home.append(element('h1', 'Ethos', 'brand-wordmark'), open);
+    $('app').replaceChildren(home);
+    return;
+  }
+  const returnUrl = memoReturn(params, demo);
+  const homeUrl = new URL(mapUrl);
+  homeUrl.searchParams.set('view', 'home');
   const requested = () => new URLSearchParams(location.hash.slice(1)).get('node');
   let active = nodeById(state, requested())?.id ?? null;
   let taskId = nodeById(state, active ?? initialNode)?.taskIds[0] ?? recentWork;
@@ -43,6 +153,20 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
   $('app').innerHTML = `
     <main class="map" aria-label="${demo ? '공개 실험실 가치 지도' : '작업실 가치 지도'}">
       <div id="stage" class="stage"><canvas aria-hidden="true"></canvas><div class="world"></div></div>
+      <div class="map-identity">
+        <a id="map-back" class="map-icon" aria-label="뒤로가기" title="뒤로가기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
+        </a>
+        <h1 class="brand-wordmark">Ethos</h1>
+      </div>
+      <button id="search-toggle" class="map-icon search-toggle" type="button" aria-label="문장 검색" title="문장 검색" aria-expanded="false" aria-controls="search-panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+      </button>
+      <div id="search-panel" class="search-panel" role="search" aria-label="가치 지도" hidden>
+        <input type="search" role="combobox" aria-label="문장이나 이름 검색" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" placeholder="문장이나 이름 검색" autocomplete="off" spellcheck="false">
+        <ul id="search-results" role="listbox" aria-label="검색 결과" hidden></ul>
+        <p class="search-empty" role="status"></p>
+      </div>
       <div id="zoom" class="zoom" role="group" aria-label="지도 보기 설정">
         <button id="minus" type="button" aria-label="축소">−</button><button id="plus" type="button" aria-label="확대">+</button><button id="fit" type="button" class="fit">전체 보기</button>
       </div>
@@ -67,7 +191,6 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
           </details>
           <div id="detail-links" class="detail-links" hidden>
             <a id="lab-link" hidden target="_blank" rel="noopener noreferrer">공개 실험실 ↗</a>
-            <a id="return-link" hidden>작업대 메모로 돌아가기 ↗</a>
           </div>
         </div>
       </aside>
@@ -79,14 +202,19 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
     link.hidden = false;
     $('detail-links').hidden = false;
   }
-  try {
-    const back = new URL(params.get('returnTo'));
-    if (!demo && back.origin === 'https://devhub.youngwon.me' && !back.username && !back.password) {
-      $('return-link').href = back.href;
-      $('return-link').hidden = false;
-      $('detail-links').hidden = false;
-    }
-  } catch { /* A return link is optional. */ }
+  const back = $('map-back');
+  back.href = (returnUrl ?? homeUrl).href;
+  back.addEventListener('click', event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    perform(() => {
+      // A fresh tab can still count its initial about:blank entry.
+      const hasPrevious = history.length > 1 && (window.navigation?.canGoBack || document.referrer || history.length > 2);
+      if (returnUrl) location.assign(returnUrl.href);
+      else if (hasPrevious) history.back();
+      else location.replace(homeUrl.href);
+    });
+  });
 
   const picker = $('task-picker');
   const detail = $('detail');
@@ -97,6 +225,7 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
 
   const selected = () => nodeById(state, active);
   const textOf = node => typed?.id === node.id ? typed.text : editable(node).text;
+  const search = createSearch($('search-toggle'), $('search-panel'), () => state.nodes, textOf, id => select(id, { focus: true }));
   function controls() {
     const node = selected();
     if (!node) return;
@@ -229,7 +358,12 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
     else deselect();
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || composing || !active) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing || search.isComposing()) return;
+    if (search.close(true)) {
+      event.preventDefault();
+      return;
+    }
+    if (!active) return;
     event.preventDefault();
     deselect({ restoreFocus: true });
   });
