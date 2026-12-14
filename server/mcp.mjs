@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline';
 import { confirmedNodeContext, InputError, parseNodeReference, taskContext } from '../app/model.mjs';
 import { applyNodeEdit, nodeEditContext } from './node-edit.mjs';
-import { changeExistingStudio, readStudio } from './store.mjs';
+import { changeExistingStudio, initializeStudio, readStudio } from './store.mjs';
 
 const flags = process.argv.slice(2);
 const editing = flags.length === 1 && flags[0] === '--idea-bank-edit';
@@ -9,6 +9,7 @@ if (flags.length && !editing) {
   console.error('Usage: node server/mcp.mjs [--idea-bank-edit]');
   process.exit(2);
 }
+if (editing) initializeStudio();
 
 const protocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true };
@@ -20,26 +21,26 @@ const taskTool = {
 };
 const nodeTool = {
   name: 'get_node_context', title: '참조 ID로 확정 문장 읽기',
-  description: '작업실의 ID 복사 버튼에서 얻은 ethos:… 참조로 확정 문장, 버전, 원문과 직접 연결된 확정 문장을 읽습니다.',
+  description: '개인 가치의 ethos:… 참조로 확정 문장, 버전, 원문과 직접 연결된 확정 문장을 읽습니다.',
   inputSchema: {
     type: 'object', properties: { ref: { type: 'string' } }, required: ['ref'], additionalProperties: false,
   },
   annotations,
 };
 
-const referenceField = { type: 'string', description: '작업실에서 복사한 ethos:… 참조' };
+const referenceField = { type: 'string', description: '개인 가치의 ethos:… 참조' };
 const expectedField = { type: 'string', pattern: '^[a-f0-9]{64}$', description: '이 노드의 편집 맥락 또는 초안 결과에서 받은 expected' };
 const writingAnnotations = { ...annotations, readOnlyHint: false };
 const editTools = [
   {
     name: 'get_node_edit_context', title: 'Idea Bank 문장 편집 맥락 읽기',
-    description: '작업실의 현재 확정본과 미확정 초안을 읽고 충돌 확인에 필요한 expected를 받습니다.',
+    description: '개인 가치의 현재 확정본과 미확정 초안을 읽고 충돌 확인에 필요한 expected를 받습니다.',
     inputSchema: { type: 'object', properties: { ref: referenceField }, required: ['ref'], additionalProperties: false },
     annotations,
   },
   {
     name: 'update_node_draft', title: '지정 문장을 초안으로 수정',
-    description: '사용자가 문장 변경을 요청했을 때만 호출합니다. 작업실 참조 하나의 본문을 미확정 초안으로 바꾸며 원문, 연결, 확정본을 보존합니다.',
+    description: '사용자가 문장 변경을 요청했을 때만 호출합니다. 개인 가치 참조 하나의 본문을 미확정 초안으로 바꾸며 원문, 연결, 확정본을 보존합니다.',
     inputSchema: {
       type: 'object',
       properties: { ref: referenceField, expected: expectedField, text: { type: 'string', minLength: 1, maxLength: 280 } },
@@ -61,7 +62,7 @@ const tools = new Map([taskTool, nodeTool, ...(editing ? editTools : [])].map(to
 
 function workspaceId(reference) {
   const parsed = parseNodeReference(reference.trim());
-  if (!parsed) throw new InputError('Ethos의 ID 복사에서 얻은 참조를 사용하세요.');
+  if (!parsed) throw new InputError('ethos:publication 같은 개인 가치 참조를 사용하세요.');
   if (parsed.lab) throw new InputError('실험실 참조는 해당 실험실 탭에서만 사용할 수 있습니다.');
   return parsed.id;
 }
@@ -77,11 +78,11 @@ function call(name, args) {
     const change = changeExistingStudio(state => ({
       result: applyNodeEdit(state, id, { type, expected: args.expected, text: args.text }),
     }));
-    if (!change) throw new InputError('Ethos 작업실 데이터베이스가 없습니다.');
+    if (!change) throw new InputError('Ethos 개인 가치 데이터베이스가 없습니다.');
     return change.result;
   }
   const state = readStudio({ useExample: false });
-  if (!state) throw new InputError('Ethos 작업실 데이터베이스가 없습니다.');
+  if (!state) throw new InputError('Ethos 개인 가치 데이터베이스가 없습니다.');
   return name === nodeTool.name ? confirmedNodeContext(state, id) : nodeEditContext(state, id);
 }
 

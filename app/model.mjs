@@ -1,20 +1,12 @@
 import { criteriaFor, evaluateExample, publicationValue, recentWork } from './checks.mjs';
+import { nodeReference } from './node-reference.mjs';
+
+export { nodeReference, parseNodeReference } from './node-reference.mjs';
 
 export const initialNode = publicationValue;
 export const nodeById = (state, id) => state.nodes.find(node => node.id === id);
 export const latest = node => node.versions.at(-1);
 export const editable = node => node.draft ?? latest(node);
-export const nodeReference = (id, lab = false) => `ethos:${lab ? 'lab:' : ''}${encodeURIComponent(id)}`;
-
-export function parseNodeReference(reference) {
-  if (typeof reference !== 'string' || !reference.startsWith('ethos:')) return null;
-  const lab = reference.startsWith('ethos:lab:');
-  try {
-    const id = decodeURIComponent(reference.slice(lab ? 'ethos:lab:'.length : 'ethos:'.length));
-    if (id && nodeReference(id, lab) === reference) return { id, lab };
-  } catch { /* Malformed escape sequences cannot identify a node. */ }
-  return null;
-}
 
 export function neighbors(state, id) {
   return state.edges.filter(edge => edge.from === id || edge.to === id).map(edge => ({
@@ -59,7 +51,7 @@ export class InputError extends Error {}
 
 export function confirmedNodeContext(state, id) {
   const node = nodeById(state, id);
-  if (!node) throw new InputError('작업실에서 해당 ID의 문장을 찾을 수 없습니다.');
+  if (!node) throw new InputError('개인 가치 지도에서 해당 ID의 문장을 찾을 수 없습니다.');
   const version = latest(node);
   if (!version) throw new InputError('이 문장은 아직 확정되지 않았습니다.');
   const confirmed = (entry, snapshot) => ({

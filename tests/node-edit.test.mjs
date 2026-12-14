@@ -59,7 +59,7 @@ test('a manual draft takes over and cannot be changed or confirmed through Idea 
   assert.equal(manual.draft.ideaBank, false);
   assert.throws(() => applyNodeEdit(state, id, { type: 'confirm', expected: draft.expected }), /변경되었습니다/);
   assert.throws(() => applyNodeEdit(state, id, { type: 'confirm', expected: manual.expected }), /Idea Bank가 작성한/);
-  assert.throws(() => applyNodeEdit(state, id, { type: 'draft', text: '또 다른 제안', expected: manual.expected }), /작업실에서 작성한/);
+  assert.throws(() => applyNodeEdit(state, id, { type: 'draft', text: '또 다른 제안', expected: manual.expected }), /직접 작성한/);
   assert.deepEqual(nodeEditContext(state, id), manual);
 });
 

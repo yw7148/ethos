@@ -3,7 +3,7 @@ import { applyAction, confirmedNodeContext, InputError, latest, nodeById, nodeRe
 
 function findNode(state, id) {
   const node = nodeById(state, id);
-  if (!node) throw new InputError('작업실에서 해당 ID의 문장을 찾을 수 없습니다.');
+  if (!node) throw new InputError('개인 가치 지도에서 해당 ID의 문장을 찾을 수 없습니다.');
   return node;
 }
 
@@ -44,12 +44,12 @@ export function applyNodeEdit(state, id, { type, expected, text }) {
   if (type === 'draft') {
     const isNewEmptyDraft = !confirmed && !node.draft?.text && !node.draft?.source;
     if (node.draft && !node.draft.ideaBankBase && !isNewEmptyDraft) {
-      throw new InputError('작업실에서 작성한 미확정 편집이 있습니다. 기존 초안을 먼저 조정하세요.');
+      throw new InputError('직접 작성한 미확정 편집이 있습니다. 기존 초안을 먼저 조정하세요.');
     }
     if (text === (node.draft ?? confirmed)?.text) {
       return { status: node.draft ? 'draft' : 'unchanged', ...nodeEditContext(state, id) };
     }
-    if (text === confirmed?.text) throw new InputError('이미 확정된 문장입니다. 기존 초안은 작업실에서 취소할 수 있습니다.');
+    if (text === confirmed?.text) throw new InputError('이미 확정된 문장과 같습니다.');
     applyAction(state, { type: 'draft', id, text });
     node.draft.ideaBankBase = expected;
     return { status: 'draft', ...nodeEditContext(state, id) };

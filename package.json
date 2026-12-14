@@ -5,7 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
-    "start": "node server/local.mjs",
+    "start": "npm run build && npm run preview",
     "mcp": "node server/mcp.mjs",
     "build": "node scripts/build-lab.mjs",
     "preview": "node scripts/serve-lab.mjs",
