@@ -36,65 +36,70 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
   let state = initial;
   const params = new URLSearchParams(location.search);
   const requested = () => new URLSearchParams(location.hash.slice(1)).get('node');
-  let active = nodeById(state, requested())?.id ?? initialNode;
-  let taskId = nodeById(state, active).taskIds[0] ?? recentWork;
+  let active = nodeById(state, requested())?.id ?? null;
+  let taskId = nodeById(state, active ?? initialNode)?.taskIds[0] ?? recentWork;
   let typed, timer, writing, composing, busy;
 
   $('app').innerHTML = `
-    <header class="site-header"><div class="site-inner">
-      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Ethos</a>
-      <div class="site-side"><span class="site-mode"></span><a class="header-link" id="lab-link" hidden>공개 실험실 <span aria-hidden="true">↗</span></a><a class="header-link" id="return-link" hidden>작업대 메모로 돌아가기 <span aria-hidden="true">↗</span></a></div>
-    </div></header>
-    <main class="page">
-      <div class="page-intro"><div><h1>${demo ? '공개 실험실' : '가치 지도'}</h1><p>${demo ? '예시 문장을 직접 고쳐 작업에 전달되는 맥락을 확인하세요.' : '지키고 싶은 문장에서, 그 문장과 이어진 결정과 작업으로.'}</p></div></div>
-      <div class="workspace">
-        <section class="map" aria-label="가치 지도 캔버스">
-          <div class="map-top"><div class="map-name"><span class="map-dot" aria-hidden="true"></span>youngwon.me</div><button id="connect" type="button" class="outline"><span aria-hidden="true">＋</span> 문장 연결</button></div>
-          <div id="stage" class="stage" aria-label="문장 지도"><canvas aria-hidden="true"></canvas><div class="world"></div></div>
-          <div class="map-foot">
-            <div class="map-hint">문장을 눌러 편집하고, 배경이나 문장 이름을 끌어보세요.</div>
-            <div class="zoom" aria-label="지도 보기 설정"><button id="minus" type="button" aria-label="축소">−</button><output id="zoom-level" aria-label="지도 배율"></output><button id="plus" type="button" aria-label="확대">+</button><button id="fit" type="button" class="fit">전체 보기</button></div>
+    <main class="map" aria-label="${demo ? '공개 실험실 가치 지도' : '작업실 가치 지도'}">
+      <div id="stage" class="stage"><canvas aria-hidden="true"></canvas><div class="world"></div></div>
+      <div id="zoom" class="zoom" role="group" aria-label="지도 보기 설정">
+        <button id="minus" type="button" aria-label="축소">−</button><button id="plus" type="button" aria-label="확대">+</button><button id="fit" type="button" class="fit">전체 보기</button>
+      </div>
+      <aside id="detail" class="detail" aria-labelledby="selected-label" hidden>
+        <div class="detail-head">
+          <div class="detail-title"><h2 id="selected-label"></h2><span id="draft-status" class="version"></span></div>
+          <button id="close" class="close" type="button" aria-label="문장 상세 닫기">×</button>
+        </div>
+        <div class="detail-body">
+          <div class="detail-actions">
+            <button id="connect" type="button" class="outline">문장 연결</button>
+            <div id="version-actions" class="version-actions"><button id="confirm" type="button" class="primary">문장 확정</button><button id="discard" type="button" class="ghost">편집 취소</button></div>
           </div>
-        </section>
-        <aside class="detail" aria-labelledby="selected-label">
-          <div class="detail-head"><h2 id="selected-label"></h2><span id="draft-status" class="version"></span></div>
-          <div id="version-actions" class="version-actions"><button id="confirm" type="button" class="primary">문장 확정</button><button id="discard" type="button" class="ghost">편집 취소</button></div>
           <p id="status" class="status" role="status"></p>
           <section class="connections" aria-labelledby="relations-heading"><h3 id="relations-heading">연결된 문장</h3><ul id="relations"></ul></section>
           <div id="source"></div>
           <div id="history"></div>
-        </aside>
-      </div>
-      <section class="context" aria-labelledby="context-title">
-        <div class="context-header"><h2 id="context-title">작업에 전달되는 맥락</h2><label for="task-picker" class="sr-only">작업 선택</label><select id="task-picker"></select></div>
-        <div id="output" class="context-columns"></div>
-      </section>
+          <details id="context" class="context">
+            <summary>작업 맥락과 검증</summary>
+            <div class="context-header"><label for="task-picker" class="sr-only">작업 선택</label><select id="task-picker"></select></div>
+            <div id="output"></div>
+          </details>
+          <div id="detail-links" class="detail-links" hidden>
+            <a id="lab-link" hidden target="_blank" rel="noopener noreferrer">공개 실험실 ↗</a>
+            <a id="return-link" hidden>작업대 메모로 돌아가기 ↗</a>
+          </div>
+        </div>
+      </aside>
     </main>`;
 
-  document.querySelector('.site-mode').textContent = demo ? '예시 편집 · 이 탭에 임시 저장' : '로컬 작업실';
   if (lab) {
     const link = $('lab-link');
     link.href = lab;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
     link.hidden = false;
+    $('detail-links').hidden = false;
   }
   try {
     const back = new URL(params.get('returnTo'));
     if (!demo && back.origin === 'https://devhub.youngwon.me' && !back.username && !back.password) {
       $('return-link').href = back.href;
       $('return-link').hidden = false;
+      $('detail-links').hidden = false;
     }
   } catch { /* A return link is optional. */ }
 
   const picker = $('task-picker');
+  const detail = $('detail');
+  const context = $('context');
   for (const task of state.tasks) picker.add(new Option(task.title, task.id));
   picker.addEventListener('change', () => { taskId = picker.value; renderContext(); });
+  context.addEventListener('toggle', renderContext);
 
   const selected = () => nodeById(state, active);
   const textOf = node => typed?.id === node.id ? typed.text : editable(node).text;
   function controls() {
     const node = selected();
+    if (!node) return;
     const version = latest(node);
     const isDraft = Boolean(node.draft || textOf(node).trim() !== version?.text);
     $('draft-status').textContent = isDraft ? '미확정' : `v${version.version} 확정`;
@@ -145,12 +150,16 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
     finally { writing = null; }
   }
 
-  const graph = createGraph($('stage'), {
+  const graph = createGraph($('stage'), { detail, zoomControls: $('zoom') }, {
     select,
-    move: (id, x, y) => perform(async () => {
-      state = (await change(state.revision, { type: 'position', id, x, y })).state;
-      graph.render(state, active, textOf);
-    }, () => graph.render(state, active, textOf)),
+    deselect,
+    move: (id, x, y) => {
+      if (composing || busy) { graph.render(state, active, textOf); return; }
+      return perform(async () => {
+        state = (await change(state.revision, { type: 'position', id, x, y })).state;
+        graph.render(state, active, textOf);
+      }, () => graph.render(state, active, textOf));
+    },
     edit: input,
     compositionStart: () => { composing = true; clearTimeout(timer); controls(); },
     compositionEnd: (id, text) => { composing = false; input(id, text); },
@@ -179,7 +188,20 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
       active = id;
       if (!selected().taskIds.includes(taskId)) taskId = selected().taskIds[0] ?? taskId;
       render(focus ? 'focus' : 'select', edit);
-      if (focus) $('stage').scrollIntoView({ block: 'nearest' });
+    });
+  }
+  function deselect({ fit = false, restoreFocus = false } = {}) {
+    if (!active) {
+      if (fit) graph.fit();
+      return;
+    }
+    return perform(() => {
+      const previous = active;
+      active = null;
+      if (requested()) history.replaceState(null, '', location.pathname + location.search);
+      context.open = false;
+      render(fit ? 'initial' : undefined);
+      if (restoreFocus) graph.focusButton(previous);
     });
   }
   function mutate(action, message) {
@@ -196,14 +218,30 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
   $('confirm').addEventListener('click', () => mutate({ type: 'confirm' }));
   $('discard').addEventListener('click', () => mutate({ type: 'discard' }, '편집을 취소했습니다.'));
   $('connect').addEventListener('click', () => mutate({ type: 'connect', newId: `sentence-${crypto.randomUUID()}` }));
+  $('close').addEventListener('click', event => deselect({ restoreFocus: event.detail === 0 }));
   $('minus').addEventListener('click', () => graph.zoom(1 / 1.24));
   $('plus').addEventListener('click', () => graph.zoom(1.24));
-  $('fit').addEventListener('click', graph.fit);
+  $('fit').addEventListener('click', () => deselect({ fit: true }));
 
   window.addEventListener('hashchange', () => {
     const id = requested();
     if (nodeById(state, id)) select(id, { focus: true });
+    else deselect();
   });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || composing || !active) return;
+    event.preventDefault();
+    deselect({ restoreFocus: true });
+  });
+  const viewport = window.visualViewport;
+  if (viewport) {
+    const updateHeight = () => {
+      if (viewport.scale !== 1) return;
+      $('app').style.setProperty('--visible-height', `${viewport.height}px`);
+    };
+    viewport.addEventListener('resize', updateHeight);
+    updateHeight();
+  }
   window.addEventListener('beforeunload', event => {
     if (typed || writing) { event.preventDefault(); event.returnValue = ''; }
   });
@@ -270,6 +308,7 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
   }
 
   function renderContext() {
+    if (!active || !context.open) return;
     picker.value = taskId;
     const data = taskContext(state, taskId);
     const value = element('div', '', 'reading');
@@ -280,7 +319,7 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
     if (primary) readingHead.append(element('span', `v${primary.version}`, 'version'));
     value.append(readingHead);
     if (primary) value.append(button(primary.text, () => select(primary.id, { focus: true }), 'quoted'));
-    const pending = data.statements.find(statement => statement.id === active && selected().draft);
+    const pending = selected().draft && data.statements.some(statement => statement.id === active);
     if (pending) value.append(element('p', '미확정 편집이 있습니다. 확정하면 작업 맥락에 반영됩니다.', 'quiet'));
     const related = data.statements.filter(statement => statement.id !== primary?.id);
     if (related.length) {
@@ -297,7 +336,6 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
           state = result.state;
           active = result.selected;
           render('focus', true);
-          $('stage').scrollIntoView({ block: 'nearest' });
           status('예시를 편집본에 넣었습니다.');
         });
       }, 'example-action');
@@ -337,14 +375,18 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
     $('output').replaceChildren(value, right);
   }
   function render(placement, edit = false) {
-    $('selected-label').textContent = selected().label;
-    history.replaceState(null, '', `#node=${encodeURIComponent(active)}`);
+    detail.hidden = !active;
+    if (active) {
+      $('selected-label').textContent = selected().label;
+      controls();
+      relations();
+      source();
+      historyList();
+      renderContext();
+      if (placement) detail.querySelector('.detail-body').scrollTop = 0;
+    }
     graph.render(state, active, textOf, placement, edit);
     controls();
-    relations();
-    source();
-    historyList();
-    renderContext();
   }
-  render(requested() && active !== initialNode ? 'focus' : 'initial');
+  render(active ? 'focus' : 'initial');
 }
