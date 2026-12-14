@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!app/
+!app/lab-keywords.mjs
+!server/
+!server/lab-inference.mjs
+!server/public-lab.mjs
+!scripts/
+!scripts/serve-public-lab.mjs

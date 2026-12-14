@@ -58,6 +58,10 @@ ETHOS_OLLAMA_URL=http://127.0.0.1:11434 ETHOS_OLLAMA_MODEL=qwen3:4b npm start
 
 실험실 서버는 선택한 예시 키워드와 짧은 요청만 같은 출처의 처리 경로로 받는다. 모델을 처음 불러오는 요청은 준비된 모델에 요청할 때보다 오래 걸릴 수 있다. 키워드를 바꾸려면 로컬 실험실 서버와 Ollama 연결이 필요하다.
 
+## 공개 추론 서버
+
+DevHub에 연결할 때는 [공개 서버 배포 계약](docs/public-lab.md)의 전용 이미지를 사용한다.
+
 ## MCP에서 같은 작업을 두 번 읽기
 
 공식 [MCP Inspector](https://github.com/modelcontextprotocol/inspector) CLI에서 stdio로 도구를 호출한다. 저장소 루트에서 실행한다.
