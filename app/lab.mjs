@@ -1,6 +1,6 @@
 import { exampleEdges, exampleNodes } from '../data/map.mjs';
 import { createGraph } from './graph.mjs';
-import { cleanKeyword, directKeyword, exampleKeyword, needsClarification, rewrittenKeyword } from './lab-keywords.mjs';
+import { cleanKeyword, rewrittenKeyword } from './lab-keywords.mjs';
 import { parseNodeReference } from './node-reference.mjs';
 
 const $ = id => document.getElementById(id);
@@ -142,7 +142,6 @@ $('app').innerHTML = `
     <form id="composer" class="composer" aria-label="실험실 키워드 바꾸기">
       <div class="composer-feedback">
         <span id="rewrite-status" role="status"></span>
-        <button id="example" type="button" hidden></button>
         <button id="undo" type="button" hidden>되돌리기</button>
       </div>
       <span id="target" class="composer-target" hidden></span>
@@ -157,7 +156,6 @@ const composer = $('composer');
 const prompt = $('prompt');
 const target = $('target');
 const send = $('send');
-const example = $('example');
 const undo = $('undo');
 const selected = () => nodes.find(node => node.id === active);
 const graph = createGraph($('stage'), { composer, zoomControls: $('zoom'), nodes, edges: exampleEdges, onSelect: select });
@@ -166,18 +164,13 @@ const search = createSearch($('search-toggle'), $('search-panel'), { nodes, choo
 function renderComposer() {
   const node = selected();
   const busy = pending.has(active);
-  const message = feedback.get(active);
-  const suggestion = !busy && message?.request === prompt.value ? message?.example : null;
   target.hidden = !node;
   target.textContent = node?.keyword ?? '';
   target.title = target.textContent;
   prompt.disabled = !node;
   prompt.placeholder = node ? '어떻게 바꿀까요?' : '키워드를 골라 바꿔 보세요';
   send.disabled = !node || busy || composing || !prompt.value.trim();
-  $('rewrite-status').textContent = busy ? 'Ethos AI가 이름을 생각하는 중…' : message?.status ?? '';
-  example.hidden = !suggestion;
-  example.disabled = composing;
-  example.textContent = suggestion ? `예시 적용 · ${suggestion}` : '';
+  $('rewrite-status').textContent = busy ? 'Ethos AI가 이름을 생각하는 중…' : feedback.get(active) ?? '';
   undo.hidden = !earlier.get(active);
   undo.disabled = busy;
 }
@@ -209,15 +202,15 @@ function setDraft(id, value) {
   if (active === id && prompt.value !== value) prompt.value = value;
 }
 
-function change(node, keyword, source) {
+function applyRewrite(node, keyword) {
   if (keyword !== node.keyword) {
     earlier.set(node.id, node.keyword);
     node.keyword = keyword;
     graph.update(node.id, keyword);
     search.refresh();
     save();
-    feedback.set(node.id, { status: source });
-  } else feedback.set(node.id, { status: '이미 사용 중인 이름이에요.' });
+    feedback.set(node.id, 'Ethos AI가 바꿨어요.');
+  } else feedback.set(node.id, '이미 사용 중인 이름이에요.');
 }
 
 async function requestRewrite(keyword, request) {
@@ -239,41 +232,16 @@ composer.addEventListener('submit', async event => {
   const draft = prompt.value;
   const request = draft.trim();
   if (!node || !request || composing || imeEnter || pending.has(node.id)) return;
-  const direct = directKeyword(request);
-  if (direct) {
-    setDraft(node.id, '');
-    change(node, direct, '이름을 직접 바꿨어요.');
-    renderComposer();
-    return;
-  }
-  if (needsClarification(request)) {
-    feedback.set(node.id, { status: '새 이름이나 원하는 느낌을 적어 주세요.' });
-    renderComposer();
-    return;
-  }
   pending.add(node.id);
   renderComposer();
   const fromModel = await requestRewrite(node.keyword, request);
   pending.delete(node.id);
   if (fromModel) {
     if (drafts.get(node.id) === draft) setDraft(node.id, '');
-    change(node, fromModel, 'Ethos AI가 바꿨어요.');
+    applyRewrite(node, fromModel);
   } else {
-    feedback.set(node.id, {
-      status: 'Ethos AI가 바꾸지 못했어요. 다시 보내 주세요.',
-      request: draft,
-      example: exampleKeyword(node.id, request),
-    });
+    feedback.set(node.id, 'Ethos AI가 바꾸지 못했어요. 다시 보내 주세요.');
   }
-  renderComposer();
-});
-
-example.addEventListener('click', () => {
-  const node = selected();
-  const message = feedback.get(active);
-  if (!node || composing || pending.has(active) || !message?.example || message.request !== prompt.value) return;
-  setDraft(node.id, '');
-  change(node, message.example, '예시를 적용했어요.');
   renderComposer();
 });
 
@@ -285,7 +253,7 @@ undo.addEventListener('click', () => {
   earlier.delete(active);
   graph.update(node.id, previous);
   search.refresh();
-  feedback.set(active, { status: '되돌렸어요.' });
+  feedback.set(active, '되돌렸어요.');
   save();
   renderComposer();
 });
