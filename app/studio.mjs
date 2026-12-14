@@ -1,5 +1,5 @@
 import { publicationValue, titleOnlyValue, recentWork } from './checks.mjs';
-import { editable, initialNode, latest, neighbors, nodeById, taskContext } from './model.mjs';
+import { editable, initialNode, latest, neighbors, nodeById, nodeReference, parseNodeReference, taskContext } from './model.mjs';
 import { createGraph } from './graph.mjs';
 
 const $ = id => document.getElementById(id);
@@ -41,7 +41,7 @@ function memoReturn(params, demo) {
   return null;
 }
 
-function createSearch(toggle, panel, getNodes, getText, chooseNode) {
+function createSearch(toggle, panel, { getNodes, getText, chooseNode, demo }) {
   const query = panel.querySelector('input');
   const list = panel.querySelector('ul');
   const empty = panel.querySelector('p');
@@ -58,9 +58,13 @@ function createSearch(toggle, panel, getNodes, getText, chooseNode) {
   }
 
   function results() {
-    const text = normalize(query.value).trim();
+    const raw = query.value.trim();
+    const byReference = raw.startsWith('ethos:');
+    const reference = byReference && parseNodeReference(raw);
+    const text = normalize(raw);
     const terms = text.split(/\s+/);
     matches = text ? getNodes().filter(node => {
+      if (byReference) return reference?.lab === demo && reference.id === node.id;
       const searchable = normalize(`${node.label} ${getText(node)}`);
       return terms.every(term => searchable.includes(term));
     }) : [];
@@ -68,7 +72,8 @@ function createSearch(toggle, panel, getNodes, getText, chooseNode) {
     query.removeAttribute('aria-activedescendant');
     list.hidden = !matches.length;
     query.setAttribute('aria-expanded', String(!list.hidden));
-    empty.textContent = text && !matches.length ? '검색 결과가 없습니다.' : '';
+    empty.textContent = byReference && reference && reference.lab !== demo ? '이 지도에서 사용할 수 없는 참조입니다.'
+      : text && !matches.length ? '검색 결과가 없습니다.' : '';
     list.replaceChildren(...matches.map((node, index) => {
       const option = element('li');
       option.id = `search-option-${index}`;
@@ -225,7 +230,12 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
 
   const selected = () => nodeById(state, active);
   const textOf = node => typed?.id === node.id ? typed.text : editable(node).text;
-  const search = createSearch($('search-toggle'), $('search-panel'), () => state.nodes, textOf, id => select(id, { focus: true }));
+  const search = createSearch($('search-toggle'), $('search-panel'), {
+    getNodes: () => state.nodes,
+    getText: textOf,
+    chooseNode: id => select(id, { focus: true }),
+    demo,
+  });
   function controls() {
     const node = selected();
     if (!node) return;
@@ -282,6 +292,7 @@ export function startStudio({ state: initial, change, demo = false, lab }) {
   const graph = createGraph($('stage'), { detail, zoomControls: $('zoom') }, {
     select,
     deselect,
+    reference: id => nodeReference(id, demo),
     move: (id, x, y) => {
       if (composing || busy) { graph.render(state, active, textOf); return; }
       return perform(async () => {
