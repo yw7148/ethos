@@ -216,19 +216,21 @@ h1, p { margin: 0; }
   bottom: calc(100% + 5px);
   inset-inline: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 7px;
   color: #394e40;
   font-size: .8rem;
 }
-.composer-feedback:has(#rewrite-status:empty):has(button[hidden]) { display: none; }
-.composer-feedback span, .composer-feedback button { width: max-content; padding: 2px 7px; border-radius: 6px; background: #fcfdf7ef; }
+.composer-feedback:has(#rewrite-status:empty):not(:has(button:not([hidden]))) { display: none; }
+.composer-feedback span, .composer-feedback button { max-width: 100%; padding: 2px 7px; border-radius: 6px; background: #fcfdf7ef; }
 .composer-feedback span:empty { display: none; }
 .composer-feedback button { border: 1px solid #d0ddce; color: var(--green); font-weight: 700; }
 
 @media (max-width: 800px) {
   .zoom { bottom: calc(var(--bottom) + 88px); }
+  .map:has(#example:not([hidden])) .zoom { bottom: calc(var(--bottom) + 116px); }
 }
 @media (max-width: 640px) {
   .map {

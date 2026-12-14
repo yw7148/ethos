@@ -1,6 +1,6 @@
 import { exampleEdges, exampleNodes } from '../data/map.mjs';
 import { createGraph } from './graph.mjs';
-import { cleanKeyword, directKeyword, exampleKeyword } from './lab-keywords.mjs';
+import { cleanKeyword, directKeyword, exampleKeyword, needsClarification, rewrittenKeyword } from './lab-keywords.mjs';
 import { parseNodeReference } from './node-reference.mjs';
 
 const $ = id => document.getElementById(id);
@@ -114,6 +114,7 @@ const defaults = new Map(exampleNodes.map(node => [
 ]));
 const nodes = exampleNodes.map(node => ({ ...node, keyword: cleanKeyword(saved[node.id]?.keyword) ?? defaults.get(node.id) }));
 const earlier = new Map(nodes.map(node => [node.id, cleanKeyword(saved[node.id]?.earlier)]));
+const drafts = new Map();
 const feedback = new Map();
 const pending = new Set();
 let active, composing = false, imeEnter = false;
@@ -139,7 +140,11 @@ $('app').innerHTML = `
       <button id="minus" type="button" aria-label="축소">−</button><button id="plus" type="button" aria-label="확대">+</button><button id="fit" type="button" class="fit">전체 보기</button>
     </div>
     <form id="composer" class="composer" aria-label="실험실 키워드 바꾸기">
-      <div class="composer-feedback"><span id="rewrite-status" role="status"></span><button id="undo" type="button" hidden>되돌리기</button></div>
+      <div class="composer-feedback">
+        <span id="rewrite-status" role="status"></span>
+        <button id="example" type="button" hidden></button>
+        <button id="undo" type="button" hidden>되돌리기</button>
+      </div>
       <span id="target" class="composer-target" hidden></span>
       <input id="prompt" type="text" aria-label="키워드 변경 요청" maxlength="180" placeholder="키워드를 골라 바꿔 보세요" autocomplete="off" disabled>
       <button id="send" class="send" type="submit" aria-label="변경 요청 보내기" title="보내기" disabled>
@@ -152,6 +157,7 @@ const composer = $('composer');
 const prompt = $('prompt');
 const target = $('target');
 const send = $('send');
+const example = $('example');
 const undo = $('undo');
 const selected = () => nodes.find(node => node.id === active);
 const graph = createGraph($('stage'), { composer, zoomControls: $('zoom'), nodes, edges: exampleEdges, onSelect: select });
@@ -160,13 +166,18 @@ const search = createSearch($('search-toggle'), $('search-panel'), { nodes, choo
 function renderComposer() {
   const node = selected();
   const busy = pending.has(active);
+  const message = feedback.get(active);
+  const suggestion = !busy && message?.request === prompt.value ? message?.example : null;
   target.hidden = !node;
   target.textContent = node?.keyword ?? '';
   target.title = target.textContent;
   prompt.disabled = !node;
   prompt.placeholder = node ? '어떻게 바꿀까요?' : '키워드를 골라 바꿔 보세요';
   send.disabled = !node || busy || composing || !prompt.value.trim();
-  $('rewrite-status').textContent = busy ? 'Qwen에 묻는 중…' : feedback.get(active) ?? '';
+  $('rewrite-status').textContent = busy ? 'Ethos AI가 이름을 생각하는 중…' : message?.status ?? '';
+  example.hidden = !suggestion;
+  example.disabled = composing;
+  example.textContent = suggestion ? `예시 적용 · ${suggestion}` : '';
   undo.hidden = !earlier.get(active);
   undo.disabled = busy;
 }
@@ -174,7 +185,7 @@ function renderComposer() {
 function select(id) {
   if (active !== id) {
     active = id;
-    prompt.value = '';
+    prompt.value = drafts.get(id) ?? '';
   }
   graph.select(id);
   renderComposer();
@@ -192,6 +203,12 @@ function save() {
   catch { /* The tab remains editable when storage is disabled. */ }
 }
 
+function setDraft(id, value) {
+  if (value) drafts.set(id, value);
+  else drafts.delete(id);
+  if (active === id && prompt.value !== value) prompt.value = value;
+}
+
 function change(node, keyword, source) {
   if (keyword !== node.keyword) {
     earlier.set(node.id, node.keyword);
@@ -199,32 +216,38 @@ function change(node, keyword, source) {
     graph.update(node.id, keyword);
     search.refresh();
     save();
-    feedback.set(node.id, source);
-  } else feedback.set(node.id, '이미 사용 중인 이름이에요.');
+    feedback.set(node.id, { status: source });
+  } else feedback.set(node.id, { status: '이미 사용 중인 이름이에요.' });
 }
 
 async function requestRewrite(keyword, request) {
   try {
     const response = await fetch('./api/rewrite', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(11500),
+      signal: AbortSignal.timeout(35_000),
       body: JSON.stringify({ keyword, prompt: request }),
     });
     if (!response.ok) return null;
     const result = await response.json();
-    return result.source === 'qwen' ? cleanKeyword(result.keyword) : null;
+    return result.source === 'qwen' ? rewrittenKeyword(result.keyword, keyword, request) : null;
   } catch { return null; }
 }
 
 composer.addEventListener('submit', async event => {
   event.preventDefault();
   const node = selected();
-  const request = prompt.value.trim();
+  const draft = prompt.value;
+  const request = draft.trim();
   if (!node || !request || composing || imeEnter || pending.has(node.id)) return;
-  prompt.value = '';
   const direct = directKeyword(request);
   if (direct) {
-    change(node, direct, '직접 지정');
+    setDraft(node.id, '');
+    change(node, direct, '이름을 직접 바꿨어요.');
+    renderComposer();
+    return;
+  }
+  if (needsClarification(request)) {
+    feedback.set(node.id, { status: '새 이름이나 원하는 느낌을 적어 주세요.' });
     renderComposer();
     return;
   }
@@ -232,15 +255,25 @@ composer.addEventListener('submit', async event => {
   renderComposer();
   const fromModel = await requestRewrite(node.keyword, request);
   pending.delete(node.id);
-  if (fromModel) change(node, fromModel, 'Qwen으로 변경');
-  else {
-    const example = exampleKeyword(node.id, request);
-    if (example) change(node, example, '로컬 예시로 변경');
-    else {
-      if (active === node.id && !prompt.value) prompt.value = request;
-      feedback.set(node.id, 'Qwen 응답이 없어요. 바꿀 이름을 직접 적어 주세요.');
-    }
+  if (fromModel) {
+    if (drafts.get(node.id) === draft) setDraft(node.id, '');
+    change(node, fromModel, 'Ethos AI가 바꿨어요.');
+  } else {
+    feedback.set(node.id, {
+      status: 'Ethos AI가 바꾸지 못했어요. 다시 보내 주세요.',
+      request: draft,
+      example: exampleKeyword(node.id, request),
+    });
   }
+  renderComposer();
+});
+
+example.addEventListener('click', () => {
+  const node = selected();
+  const message = feedback.get(active);
+  if (!node || composing || pending.has(active) || !message?.example || message.request !== prompt.value) return;
+  setDraft(node.id, '');
+  change(node, message.example, '예시를 적용했어요.');
   renderComposer();
 });
 
@@ -252,13 +285,20 @@ undo.addEventListener('click', () => {
   earlier.delete(active);
   graph.update(node.id, previous);
   search.refresh();
-  feedback.set(active, '되돌렸어요.');
+  feedback.set(active, { status: '되돌렸어요.' });
   save();
   renderComposer();
 });
-prompt.addEventListener('input', renderComposer);
+prompt.addEventListener('input', () => {
+  setDraft(active, prompt.value);
+  renderComposer();
+});
 prompt.addEventListener('compositionstart', () => { composing = true; renderComposer(); });
-prompt.addEventListener('compositionend', () => { composing = false; renderComposer(); });
+prompt.addEventListener('compositionend', () => {
+  composing = false;
+  setDraft(active, prompt.value);
+  renderComposer();
+});
 prompt.addEventListener('keydown', event => {
   if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229 || composing)) {
     imeEnter = true;
