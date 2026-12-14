@@ -1,3 +1,4 @@
+import { Agent, request } from 'node:http';
 import { cleanKeyword, rewrittenKeyword } from '../app/lab-keywords.mjs';
 
 const system = [
@@ -34,14 +35,24 @@ export async function readRewriteInput(req) {
   return { status: 400 };
 }
 
-export async function inferRewrite(endpoint, model, input, signal, fetchModel = fetch) {
-  const response = await fetchModel(endpoint, {
+function rewriteBody(model, input, keepAlive) {
+  return JSON.stringify({
+    model, stream: false, think: false, keep_alive: keepAlive, format,
+    options: { temperature: 0.25, num_predict: 64, num_ctx: 1024 },
+    messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }],
+  });
+}
+
+function modelTimings(result) {
+  return Object.fromEntries([
+    ['load', result.load_duration], ['prompt', result.prompt_eval_duration], ['generate', result.eval_duration],
+  ].filter(([, ns]) => Number.isFinite(ns) && ns >= 0).map(([name, ns]) => [name, ns / 1e6]));
+}
+
+export async function inferRewrite(endpoint, model, input, signal) {
+  const response = await fetch(endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal,
-    body: JSON.stringify({
-      model, stream: false, think: false, keep_alive: '10m', format,
-      options: { temperature: 0.25, num_predict: 64, num_ctx: 1024 },
-      messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }],
-    }),
+    body: rewriteBody(model, input, '10m'),
   });
   const upstreamStatus = response.status;
   if (!response.ok) {
@@ -50,14 +61,92 @@ export async function inferRewrite(endpoint, model, input, signal, fetchModel = 
   }
   try {
     const result = await response.json();
-    const timings = Object.fromEntries([
-      ['load', result.load_duration], ['prompt', result.prompt_eval_duration], ['generate', result.eval_duration],
-    ].filter(([, ns]) => Number.isFinite(ns) && ns >= 0).map(([name, ns]) => [name, ns / 1e6]));
+    const timings = modelTimings(result);
     const keyword = rewrittenKeyword(JSON.parse(result.message.content)?.keyword, input.keyword, input.prompt);
     return { keyword, timings, upstreamStatus };
   } catch (error) {
     if (signal.aborted) throw error;
     return { upstreamStatus };
+  }
+}
+
+const directAgent = new Agent({ keepAlive: false, proxyEnv: {} });
+const maxReplyBytes = 16 * 1024;
+const chatFields = new Set([
+  'model', 'created_at', 'message', 'done', 'done_reason', 'total_duration', 'load_duration',
+  'prompt_eval_count', 'prompt_eval_cached_count', 'prompt_eval_duration', 'eval_count', 'eval_duration', 'logprobs',
+]);
+const messageFields = new Set(['role', 'content', 'thinking', 'images', 'tool_calls']);
+const keywordJSON = /^[ \t\r\n]*\{[ \t\r\n]*"keyword"[ \t\r\n]*:[ \t\r\n]*("(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")[ \t\r\n]*\}[ \t\r\n]*$/u;
+
+export async function requestModelDirect(endpoint, { body, signal }) {
+  const options = {
+    method: 'POST', agent: directAgent, signal,
+    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+  };
+  const response = Promise.withResolvers();
+  const upstream = request(endpoint, options, response.resolve);
+  const closed = new Promise(resolve => upstream.once('close', resolve));
+  upstream.once('error', response.reject);
+  upstream.end(body);
+  let incoming;
+  try {
+    incoming = await response.promise;
+  } catch (error) {
+    await closed;
+    throw error;
+  }
+  return {
+    status: incoming.statusCode,
+    headers: incoming.headers,
+    body: incoming,
+    async close() {
+      incoming.destroy();
+      await closed;
+    },
+  };
+}
+
+async function readModelJSON(response) {
+  if (Number(response.headers['content-length']) > maxReplyBytes) return null;
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > maxReplyBytes) return null;
+    chunks.push(chunk);
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+}
+
+function hasOnlyFields(value, fields) {
+  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => fields.has(key));
+}
+
+function emptyOrMissing(value) {
+  return value === undefined || (Array.isArray(value) && value.length === 0);
+}
+
+export async function inferPublicRewrite(endpoint, model, input, signal, requestModel = requestModelDirect) {
+  const response = await requestModel(endpoint, { body: rewriteBody(model, input), signal });
+  const upstreamStatus = response.status;
+  try {
+    if (upstreamStatus !== 200) return { upstreamStatus };
+    const result = await readModelJSON(response);
+    if (!hasOnlyFields(result, chatFields) || result.model !== model || result.done !== true || result.done_reason !== 'stop') {
+      return { upstreamStatus };
+    }
+    const message = result.message;
+    if (!hasOnlyFields(message, messageFields) || message.role !== 'assistant' || typeof message.content !== 'string'
+      || !emptyOrMissing(message.tool_calls) || !emptyOrMissing(message.images)) return { upstreamStatus };
+    const encoded = keywordJSON.exec(message.content)?.[1];
+    const keyword = encoded ? rewrittenKeyword(JSON.parse(encoded), input.keyword, input.prompt) : null;
+    return { keyword, timings: modelTimings(result), upstreamStatus };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { upstreamStatus };
+  } finally {
+    await response.close();
   }
 }
 

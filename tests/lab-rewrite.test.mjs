@@ -64,6 +64,7 @@ test('lab rewrite forwards every request, rejects invalid model replies, and can
   for (const [index, call] of calls.entries()) {
     assert.equal(call.path, '/api/chat');
     assert.equal(call.body.model, 'qwen3:4b-instruct-2507-q4_K_M');
+    assert.equal(call.body.keep_alive, '10m');
     assert.deepEqual(JSON.parse(call.body.messages[1].content), expected[index]);
   }
 });

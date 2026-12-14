@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import { inferRewrite, readRewriteInput, setModelTiming } from './lab-inference.mjs';
+import { inferPublicRewrite, readRewriteInput, setModelTiming } from './lab-inference.mjs';
 
 const ollama = 'http://127.0.0.1:11434';
 const model = 'qwen3:4b-instruct-2507-q4_K_M';
@@ -43,7 +43,7 @@ function createLimit(now) {
 }
 
 export function createPublicLab(env, {
-  now = Date.now, fetchModel = fetch, inferenceMs = 25_000,
+  now = Date.now, requestModel, inferenceMs = 25_000,
   observe = event => console.info(JSON.stringify(event)),
 } = {}) {
   if (!hexKey.test(env.ETHOS_SERVICE_TOKEN ?? '')) throw new Error('Invalid ETHOS_SERVICE_TOKEN configuration');
@@ -96,7 +96,7 @@ export function createPublicLab(env, {
     const started = performance.now();
     let result, outcome = 'unavailable';
     try {
-      result = await inferRewrite(endpoint, model, parsed.input, signal, fetchModel);
+      result = await inferPublicRewrite(endpoint, model, parsed.input, signal, requestModel);
       signal.throwIfAborted();
       setModelTiming(res, result.timings);
       if (result.keyword) {
