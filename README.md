@@ -9,9 +9,9 @@
 
 ## 구상하는 경험
 
-[DevHub](https://devhub.youngwon.me/) 작업실에서 한 문장을 선택하면 관련 코드, PR, [블로그 글](https://blog.youngwon.me/), 대화와 과거 결정이 주변에 펼쳐진다. 어느 쪽에서든 시작할 수 있다. 코드 한 줄에서 설계 이유로 거슬러 올라가거나, 가치 한 문장에서 영향을 받는 기능과 테스트로 내려간다.
+AI 세션에서 가치의 참조를 사용해 관련 [DevHub](https://devhub.youngwon.me/) 코드와 PR, [블로그 글](https://blog.youngwon.me/), 대화와 과거 결정의 맥락을 읽는다. 어느 쪽에서든 시작할 수 있다. 코드 한 줄에서 설계 이유로 거슬러 올라가거나, 가치 한 문장에서 영향을 받는 기능과 테스트로 내려간다.
 
-- **사람이 문장을 고친다.** 문장 일부를 바로 고치고, 두 생각을 연결하고, 무엇을 핵심 가치로 확정할지 정한다. 이전 표현과 그때의 결정은 다시 볼 수 있다.
+- **사람이 문장을 고친다.** 대화에서 문장 수정을 요청하고, 무엇을 핵심 가치로 확정할지 정한다. 이전 표현과 그때의 결정은 다시 볼 수 있다.
 - **AI가 근거를 찾는다.** 새 기록에서 관련된 구절을 찾아 원문과 함께 연결을 제안한다. 서로 어긋나는 결정도 보여준다. 사용자의 직접 수정과 AI의 추정은 구분한다.
 - **각 작업이 필요한 맥락을 받는다.** 에이전트는 MCP로 현재 작업에 적용되는 가치, 그 버전, 관련 결정과 확인 기준을 읽는다. 작업을 마치면 무엇을 어떻게 확인했는지 근거를 남긴다.
 
@@ -35,6 +35,63 @@
 
 첫 실험은 **같은 작업을 두 번 시작했을 때 바뀐 문장이 전달되고, 이전 검증으로는 놓치는 사례가 하나 드러나면** 성공이다. 구현자가 MCP 조회를 건너뛰는 경우까지 다루려면 작업 시작 시 자동 조회하고, 기계적으로 판정할 수 있는 조건은 CI에서 검사한다.
 
-## 현재 상태
+## 로컬 실험실
 
-초기 구상과 첫 실험을 기록한 단계다. 편집 화면, 자료 수집, MCP 서버와 CI 연결은 앞으로 구현할 범위다.
+Node.js 22.13 이상이 필요하다.
+
+```sh
+npm start  # http://127.0.0.1:4174/
+npm test
+```
+
+이전 로컬 진입 주소 4173은 실험실로 이동한다. 가치 구름에서 키워드를 골라 아래 입력창에 “자율성”, “공개 선택권 말고 실험실로 바꿔줘”, “더 따뜻하게”처럼 요청을 보내면 Ethos AI가 새 이름을 답한다. 화면은 적합한 응답을 받은 뒤 이름을 바꾼다. 응답이 없거나 적용할 수 없으면 원래 이름과 입력이 남아 있어 다시 보낼 수 있다. 입력창 위에서 변경 결과를 확인하고 **되돌리기**를 할 수 있다.
+
+키워드 검색이나 **ID 복사**에서 받은 `ethos:lab:publication` 같은 참조로 예시를 찾을 수 있다. 이동과 확대는 빈 곳을 끌거나 휠·핀치 또는 확대 버튼을 사용한다. 변경은 탭 안에 보관되어 같은 탭을 새로고침해도 남는다. 주소를 새 탭에서 직접 열면 기본 예시에서 시작한다.
+
+### Ethos AI 연결하기
+
+로컬 Ollama에 Qwen 모델이 준비되어 있으면 루프백 주소와 이미 설치된 모델 이름을 지정해 실행한다.
+
+```sh
+ETHOS_OLLAMA_URL=http://127.0.0.1:11434 ETHOS_OLLAMA_MODEL=qwen3:4b npm start
+```
+
+실험실 서버는 선택한 예시 키워드와 짧은 요청만 같은 출처의 처리 경로로 받는다. 모델을 처음 불러오는 요청은 준비된 모델에 요청할 때보다 오래 걸릴 수 있다. 키워드를 바꾸려면 로컬 실험실 서버와 Ollama 연결이 필요하다.
+
+## 공개 추론 서버
+
+DevHub에 연결할 때는 [공개 서버 배포 계약](docs/public-lab.md)의 전용 이미지를 사용한다.
+
+## MCP에서 같은 작업을 두 번 읽기
+
+공식 [MCP Inspector](https://github.com/modelcontextprotocol/inspector) CLI에서 stdio로 도구를 호출한다. 저장소 루트에서 실행한다.
+
+```sh
+npx --yes @modelcontextprotocol/inspector@2.19.0 --cli node server/mcp.mjs \
+  --protocol-era legacy --method tools/list
+
+npx --yes @modelcontextprotocol/inspector@2.19.0 --cli node server/mcp.mjs \
+  --protocol-era legacy --method tools/call --tool-name get_task_context \
+  --tool-arg taskId=devhub-recent-work
+```
+
+예시 저장소의 v1은 “내가 직접 공개한 기록만 방문자에게 보여준다.”이다. 아래 Idea Bank 절차로 “내가 직접 공개한 기록 중 제목만 방문자에게 보여준다.”를 초안으로 저장해도 일반 MCP는 v1을 반환한다. 문장을 확정하면 `primaryValue`의 새 버전과 `recheck`의 본문 노출 확인 기준을 읽을 수 있다. `linksAtConfirmation`은 그 문장을 확정했을 때 연결된 문장과 버전을 가리킨다.
+
+다른 stdio MCP 클라이언트에서는 `node`를 명령으로, 이 저장소의 `server/mcp.mjs` **절대 경로**를 첫 인자로 설정한다. 검사기는 예시 DevHub 목록의 데이터와 렌더링 결과를 사용한다. 공개 선택권의 두 예시 표현에 자동 확인 기준이 있으며 그 밖의 문장은 수동 확인으로 표시한다. 블로그와 홈 탐색 맥락도 같은 도구로 읽을 수 있다.
+
+## 대화에서 특정 문장을 검토하고 수정하기
+
+개인 가치가 사용하는 `ethos:publication` 같은 참조를 Idea Bank 대화에 붙인다. 참조는 문장을 수정한 뒤에도 유지된다. `get_node_context`에 `{"ref":"ethos:publication"}`을 넘기면 해당 문장의 확정 버전, 원문과 직접 연결된 문장의 확정본을 읽는다. `ethos:lab:publication` 같은 실험실 참조는 같은 실험실 탭의 검색에서 사용한다.
+
+편집을 허용할 Idea Bank에만 별도 로컬 stdio 프로세스를 등록한다. 기존 SQLite 경로를 그대로 사용한다. `ETHOS_STORE`를 생략하면 이 저장소의 `.ethos/studio.sqlite`를 사용하며 편집 모드는 파일이 없을 때 개인 지도 예시를 준비한다.
+
+```sh
+ETHOS_STORE=/absolute/path/to/ethos/.ethos/studio.sqlite /absolute/path/to/node \
+  /absolute/path/to/ethos/server/mcp.mjs --idea-bank-edit
+```
+
+1. `get_node_edit_context`에 `{"ref":"ethos:publication"}`을 넘기면 확정본, 미확정 초안과 현재의 `expected`를 받는다. “어떨까?”처럼 방향을 물으면 대화에서 제안한다.
+2. “바꿔줘”로 변경을 요청하면 `update_node_draft`에 `{"ref":"ethos:publication","expected":"조회 결과의 expected","text":"새 문장"}`을 넘긴다. 이 단계에서는 일반 MCP가 이전 확정 버전을 읽는다.
+3. 해당 문장을 “확정해줘”라고 요청하면 `confirm_node_draft`에 `{"ref":"ethos:publication","expected":"초안 결과의 expected"}`을 넘긴다. 기존에 수동으로 작성한 초안이 있거나 문장이 그 사이 바뀌었으면 현재 편집 맥락을 다시 확인한다.
+
+외부 기록 수집, DevHub에 화면 통합, 운영 배포, 자동 검증 연결은 후속 범위다.

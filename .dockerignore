@@ -1,0 +1,5 @@
+**
+!app/lab-keywords.mjs
+!server/lab-inference.mjs
+!server/public-lab.mjs
+!scripts/serve-public-lab.mjs
